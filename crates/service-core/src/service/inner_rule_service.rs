@@ -25,14 +25,16 @@ impl InnerRuleService {
         Self { context }
     }
 
-    /// 查询全部未就绪的内置规则。
-    pub async fn list_not_ready(&self) -> Result<Vec<InnerRule>> {
-        repository::all_not_ready(self.pool()).await
+    /// 查询全部内置规则。
+    ///
+    /// 可用性还要结合本地文件判定, 由调用方按 `md5` 与磁盘内容比对。
+    pub async fn list(&self) -> Result<Vec<InnerRule>> {
+        repository::all(self.pool()).await
     }
 
-    /// 查询全部已就绪的内置规则。
-    pub async fn list_ready(&self) -> Result<Vec<InnerRule>> {
-        repository::all_ready(self.pool()).await
+    /// 查询全部未就绪的内置规则, 即数据可能不是最新的那些。
+    pub async fn list_not_ready(&self) -> Result<Vec<InnerRule>> {
+        repository::all_not_ready(self.pool()).await
     }
 
     /// 按 id 查询内置规则。
@@ -62,12 +64,12 @@ impl InnerRuleService {
         self.register(INNER_RULE_GEO_IP_CN, GEO_IP_CN).await
     }
 
-    /// 标记为已就绪，并记录本次下载的 etag。
-    pub async fn ready(&self, id: i64, etag: &str) -> Result<()> {
-        repository::update_ready(self.pool(), id, etag).await
+    /// 标记为已就绪, 并记录本次下载的 etag 与本地文件 md5。
+    pub async fn ready(&self, id: i64, etag: &str, md5: &str) -> Result<()> {
+        repository::update_ready(self.pool(), id, etag, md5).await
     }
 
-    /// 标记为未就绪，下次启动前会重新下载。
+    /// 标记为未就绪, 表示本地内容可能不是最新的, 下次同步会重新下载。
     pub async fn not_ready(&self, id: i64) -> Result<()> {
         repository::update_not_ready(self.pool(), id).await
     }

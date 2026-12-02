@@ -78,6 +78,9 @@ impl SyncTask for InnerRuleTask {
 }
 
 /// 同步单条内置规则: 检查 etag, 需要时下载到本地。
+///
+/// 下载失败只把 `ready` 置 0, 表示本地内容可能不是最新的, 不删除已有的规则集文件:
+/// 内核引用的就是这个文件, 删掉会让本来可用的配置无法启动。
 async fn sync(context: &Arc<DbContext>, id: i64) -> Result<()> {
     let service = InnerRuleService::new(context.clone());
     let Some(rule) = service.find(id).await? else {
@@ -86,24 +89,23 @@ async fn sync(context: &Arc<DbContext>, id: i64) -> Result<()> {
     };
 
     let path = inner_rule_file::inner_rule_file(&rule.name)?;
-    // 已就绪但文件不存在时先置为未就绪, 避免数据库状态与磁盘不一致
-    if rule.ready && !path.exists() {
-        warn!(
-            "[内置规则] [{}] 本地文件不存在, 标记为未就绪后重新下载",
-            rule.name
-        );
-        service.not_ready(id).await?;
-    } else if rule.ready && same_etag(&rule).await {
+    // etag 存在时按 etag 判断内容是否变更, 不看 ready:
+    // 下载失败只表示本地可能不是最新的, 远端未变更时无需重新下载
+    if !rule.etag.is_empty() && same_etag(&rule).await && path.exists() {
         debug!("[内置规则] [{}] 内容未变更, 仅确认就绪", rule.name);
+        let current = file::md5(&path)?;
+        service.ready(id, &rule.etag, &current).await?;
         return Ok(());
     }
+    // etag 为空说明还没成功下载过, 本地文件可能是旧的, 同样重新下载
     debug!("[内置规则] [{}] 开始下载: {}", rule.name, rule.url);
     // 先下到临时文件再原子替换, 内核随时可能读取, 不能让它看到写了一半的规则集
     let temp = file::temp_path(&inner_rule_file::inner_rule_temp_dir()?)?;
     match download(&rule, &temp).await {
         Ok(etag) => {
+            let downloaded = file::md5(&temp)?;
             file::rename(&temp, &path)?;
-            service.ready(id, &etag).await?;
+            service.ready(id, &etag, &downloaded).await?;
             debug!("[内置规则] [{}] 下载完成", rule.name);
             Ok(())
         }
@@ -211,8 +213,10 @@ async fn download_any(client: &FetchClient, url: &str, path: &Path) -> Result<St
     Ok(probe.etag)
 }
 
-/// 等待全部内置规则就绪，供内核启动前调用。
+/// 等待全部内置规则本地可用，供内核启动前调用。
 ///
+/// 只看本地文件是否可用(存在且摘要一致), 不看 `ready`: 下载失败只说明内容可能不是最新的,
+/// 本地文件仍能被内核引用, 不该因此阻止内核启动。
 /// 未就绪时直接同步下载并等待, 不经过调度器: 调用方必须拿到确定结果才能启动内核,
 /// 走调度器会把同步结果变成后台任务, 等待反而依赖调度器的初始化状态。
 /// 最多尝试 [`WAIT_ROUNDS`] 轮, 每轮间隔 [`WAIT_STEP`], 避免网络持续异常时无限挂起。

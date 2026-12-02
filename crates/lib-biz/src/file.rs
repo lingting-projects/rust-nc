@@ -112,6 +112,18 @@ pub fn remove_file(path: &Path) -> Result<()> {
     }
 }
 
+/// 计算文件的 md5, 返回小写十六进制字符串。
+///
+/// 内置规则用它判断磁盘上的规则集是否仍是下载成功时的那一份:
+/// 文件被外部改写时摘要对不上, 内核会引用到内容不符的规则集。
+pub fn md5(path: &Path) -> Result<String> {
+    use md5::{Digest, Md5};
+
+    let content =
+        std::fs::read(path).with_context(|| format!("读取文件失败: {}", path.display()))?;
+    Ok(hex::encode(Md5::digest(content)))
+}
+
 /// 将 json 规则集转换为 srs 规则集。
 pub fn json_to_srs(json_path: &Path, srs_path: &Path) -> Result<()> {
     crate::kernel::SingBoxInstance::instance()

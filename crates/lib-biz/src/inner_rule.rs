@@ -3,8 +3,9 @@
 //! 内置规则的名称与地址由 `service-core` 统一登记, 这里只负责:
 //! 在需要时把内置规则登记到数据库并推入同步队列, 以及判定规则是否可用。
 //!
-//! 可用要求数据库 `ready` 为 1 且本地文件确实存在: 文件可能被外部删除或磁盘被清理,
-//! 只信数据库会读到不存在的规则集。
+//! 可用要求本地文件存在, 且内容与数据库记录的 md5 一致: 文件可能被外部删除、
+//! 磁盘被清理, 或落盘后被改写, 只信数据库会读到不可用的规则集。
+//! 升级前的旧数据没有 md5, 此时只要求文件存在, 由下一次下载补齐摘要。
 
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use lib_db::DbContext;
 use service_core::service::inner_rule_service::InnerRuleService;
 use types_core::entity::inner_rule::InnerRule;
 
+use crate::file;
 use crate::inner_rule_file;
 use crate::inner_rule_sync::InnerRuleSync;
 
@@ -37,38 +39,62 @@ pub async fn register_geo_cn(context: &Arc<DbContext>) -> Result<bool> {
     Ok(InnerRuleSync::instance().push(id))
 }
 
-/// 查询尚不可用的内置规则: 未就绪的, 以及已就绪但本地文件不存在的。
+/// 查询本地不可用的内置规则: 文件不存在, 或内容与记录的摘要不一致。
 ///
-/// 可用要求数据库 `ready` 为 1 且本地文件存在; 文件缺失的规则先被置为未就绪,
-/// 与未就绪的一起返回, 调用方统一重新下载。
+/// 这类规则先被置为未就绪, 再由调用方重新下载。内核启动前要求它为空:
+/// 内核配置直接引用本地规则集文件, 文件不可用时内核拿不到规则。
 pub async fn pending(context: &Arc<DbContext>) -> Result<Vec<InnerRule>> {
     let service = InnerRuleService::new(context.clone());
-    let mut rules = reset_unavailable(context)
-        .await?
-        .into_iter()
-        .chain(service.list_not_ready().await?)
-        .collect::<Vec<_>>();
+    let mut rules = Vec::new();
+    for rule in service.list().await? {
+        if available(&rule)? {
+            continue;
+        }
+
+        // 已经是未就绪状态的不再重复写库, 定时任务每 30 秒都会走到这里
+        if rule.ready {
+            log::warn!("[内置规则] [{}] 本地文件不可用, 标记为未就绪", rule.name);
+            service.not_ready(rule.id).await?;
+        }
+        rules.push(rule);
+    }
+
+    Ok(rules)
+}
+
+/// 查询内容可能不是最新的内置规则, 即 `ready` 为 0 的那些。
+///
+/// 这些规则的本地文件仍可被内核引用, 只是下载失败后没能确认是否与远端一致,
+/// 因此只参与后台重试, 不阻塞内核启动。
+pub async fn stale(context: &Arc<DbContext>) -> Result<Vec<InnerRule>> {
+    InnerRuleService::new(context.clone())
+        .list_not_ready()
+        .await
+}
+
+/// 查询需要重新下载的内置规则: 本地不可用的, 以及内容可能不是最新的。
+///
+/// 定时任务与配置同步用它推送后台下载, 与内核启动用的 [`pending`] 区分开:
+/// 后者决定能否启动内核, 前者只决定要不要在后台再试一次。
+pub async fn outdated(context: &Arc<DbContext>) -> Result<Vec<InnerRule>> {
+    let mut rules = pending(context).await?;
+    rules.extend(stale(context).await?);
     rules.sort_by_key(|item| item.id);
     rules.dedup_by_key(|item| item.id);
     Ok(rules)
 }
 
-/// 查询可用状态与本地文件不一致的内置规则, 并把这些规则置为未就绪。
-///
-/// 数据库标记已就绪但文件不存在时, 只信数据库会读到不存在的规则集,
-/// 因此先置为未就绪, 再由调用方重新下载; 已经未就绪的规则不重复处理。
-async fn reset_unavailable(context: &Arc<DbContext>) -> Result<Vec<InnerRule>> {
-    let service = InnerRuleService::new(context.clone());
-    let mut unavailable = Vec::new();
-    for rule in service.list_ready().await? {
-        if inner_rule_file::inner_rule_file(&rule.name)?.exists() {
-            continue;
-        }
-
-        log::warn!("[内置规则] [{}] 本地文件不存在, 标记为未就绪", rule.name);
-        service.not_ready(rule.id).await?;
-        unavailable.push(rule);
+/// 本地规则集是否可用: 文件存在, 且摘要与记录一致。
+fn available(rule: &InnerRule) -> Result<bool> {
+    let path = inner_rule_file::inner_rule_file(&rule.name)?;
+    if !path.exists() {
+        return Ok(false);
     }
 
-    Ok(unavailable)
+    // 摘要为空说明是升级前的旧数据, 此时只要求文件存在, 由下一次下载补齐摘要
+    if rule.md5.is_empty() {
+        return Ok(true);
+    }
+
+    Ok(file::md5(&path)? == rule.md5)
 }

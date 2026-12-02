@@ -4,7 +4,7 @@ use crate::inner_rule;
 use crate::inner_rule_sync::InnerRuleSync;
 use crate::timer::{TimerName, environment};
 
-/// 内置规则定时同步: 每 30 秒把不可用的内置规则推入同步队列。
+/// 内置规则定时同步: 每 30 秒把需要重新下载的内置规则推入同步队列。
 #[timer(interval = 30_000)]
 pub async fn timer_inner_rule_sync() -> TimerResult {
     match run().await {
@@ -13,12 +13,13 @@ pub async fn timer_inner_rule_sync() -> TimerResult {
     }
 }
 
-/// 扫描不可用的内置规则, 推入内置规则同步调度器。
+/// 扫描需要重新下载的内置规则, 推入内置规则同步调度器。
 ///
-/// 可用要求已就绪且本地文件存在, 文件被删除的规则会被置为未就绪后重新下载。
+/// 包含本地文件不可用(缺失或摘要不一致)与内容可能不是最新的两类:
+/// 前者内核无法引用, 后者只是没能确认与远端一致, 一起重试但不阻塞内核启动。
 async fn run() -> anyhow::Result<()> {
     let environment = environment()?;
-    let ids = inner_rule::pending(&environment.context)
+    let ids = inner_rule::outdated(&environment.context)
         .await?
         .into_iter()
         .map(|item| item.id)

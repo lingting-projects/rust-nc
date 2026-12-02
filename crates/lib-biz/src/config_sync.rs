@@ -146,12 +146,13 @@ pub(crate) async fn sync(context: &Arc<DbContext>, id: i64) -> Result<()> {
     Ok(())
 }
 
-/// 推送不可用的内置规则。
+/// 推送需要重新下载的内置规则。
 ///
 /// 只负责入队, 下载结果由调度器自行记录日志, 不阻塞配置同步;
-/// 文件被删除的规则会在这里被置为未就绪后重新下载。
+/// 本地文件不可用的规则会在这里被置为未就绪后重新下载, 内容可能不是最新的规则
+/// 也会一并入队重试, 但不影响内核启动。
 async fn push_inner_rules(context: &Arc<DbContext>) -> Result<()> {
-    let ids = inner_rule::pending(context)
+    let ids = inner_rule::outdated(context)
         .await?
         .into_iter()
         .map(|item| item.id)
