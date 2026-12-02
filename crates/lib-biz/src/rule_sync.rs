@@ -1,6 +1,6 @@
 use std::sync::{Arc, LazyLock};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, bail};
 use lib_core::{current_millis, url};
 use lib_db::DbContext;
 use lib_fetch::FetchClient;
@@ -174,14 +174,7 @@ async fn source(rule: &RuleRefreshDTO) -> Result<Source> {
         });
     }
 
-    let url = url::fast(&rule.url);
-    debug!("[规则] [{}] 拉取远程数据: {}", rule.name, url);
-    let response = FetchClient::new().fetch(&url).await?;
-    if !response.is_success() {
-        return Err(anyhow!("远程返回异常! {}", response.status));
-    }
-
-    let body = response.string();
+    let body = remote(rule).await?;
     debug!(
         "[规则] [{}] 获取到远程数据, 长度: {}",
         rule.name,
@@ -191,4 +184,38 @@ async fn source(rule: &RuleRefreshDTO) -> Result<Source> {
         content: body.clone(),
         body: Some(body),
     })
+}
+
+/// 拉取远端规则内容。
+///
+/// 加速镜像优先, 镜像不可用时回到原始地址: 镜像故障或该地址不在镜像加速范围内,
+/// 都不应该让规则同步直接失败。
+async fn remote(rule: &RuleRefreshDTO) -> Result<String> {
+    let client = FetchClient::new();
+    let mirror = url::fast(&rule.url);
+    if mirror == rule.url {
+        debug!("[规则] [{}] 拉取远程数据: {}", rule.name, rule.url);
+        return fetch(&client, &rule.url).await;
+    }
+
+    debug!("[规则] [{}] 拉取远程数据: {mirror}", rule.name);
+    match fetch(&client, &mirror).await {
+        Ok(body) => Ok(body),
+        Err(error) => {
+            warn!(
+                "[规则] [{}] 镜像获取失败, 改用原始地址! {error:#}",
+                rule.name
+            );
+            fetch(&client, &rule.url).await
+        }
+    }
+}
+
+/// 拉取一次远端内容, 非成功状态按失败处理。
+async fn fetch(client: &FetchClient, url: &str) -> Result<String> {
+    let response = client.fetch(url).await?;
+    if !response.is_success() {
+        bail!("远程返回异常! {}: {url}", response.status);
+    }
+    Ok(response.string())
 }

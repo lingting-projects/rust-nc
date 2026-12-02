@@ -97,14 +97,14 @@ async fn sync(context: &Arc<DbContext>, id: i64) -> Result<()> {
         debug!("[内置规则] [{}] 内容未变更, 仅确认就绪", rule.name);
         return Ok(());
     }
-    info!("[内置规则] [{}] 开始下载: {}", rule.name, rule.url);
+    debug!("[内置规则] [{}] 开始下载: {}", rule.name, rule.url);
     // 先下到临时文件再原子替换, 内核随时可能读取, 不能让它看到写了一半的规则集
     let temp = file::temp_path(&inner_rule_file::inner_rule_temp_dir()?)?;
     match download(&rule, &temp).await {
         Ok(etag) => {
             file::rename(&temp, &path)?;
             service.ready(id, &etag).await?;
-            info!("[内置规则] [{}] 下载完成", rule.name);
+            debug!("[内置规则] [{}] 下载完成", rule.name);
             Ok(())
         }
         Err(error) => {
