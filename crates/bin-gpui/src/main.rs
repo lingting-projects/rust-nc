@@ -53,8 +53,19 @@ fn main() {
         // 总线必须在页面创建之前装好：页面在构造时订阅数据更新事件。
         services::init_bus(cx);
         // 内核不依赖界面：数据层就绪后立即按设置自动运行，不等窗口创建。
-        if let Some(services) = services::ready(cx) {
-            services::auto_run(&services);
+        // 内核没起来必须让用户知道：失败原因只在控制台展示，因此切回控制台并把窗口唤到台前。
+        if let Some(services) = services::ready(cx)
+            && let Some(task) = services::auto_run(&services)
+        {
+            // 结果要等启动流程返回之后才到，此时窗口与路由都已就绪
+            cx.spawn(async move |cx| {
+                // 任务被取消说明应用正在退出，没有人还需要这条提示
+                let Ok(Err(_)) = task.await else {
+                    return;
+                };
+                cx.update(main_window::alert_failure);
+            })
+            .detach();
         }
         theme::apply(cx);
 

@@ -11,6 +11,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use lingting_gpui_kit::WindowOptionsBuilder;
 use lingting_gpui_kit::desktop_sidebar_layout::{DesktopSidebarLayout, init_router};
+use lingting_gpui_kit::navigate;
 use lingting_gpui_kit::router::RouteDefinition;
 
 use crate::pages::{
@@ -105,6 +106,15 @@ pub fn show_or_open(cx: &mut App) {
             }
         }
     }
+}
+
+/// 把主窗口切到控制台并唤到台前。
+///
+/// 自动运行内核失败时调用：失败原因只在控制台展示，窗口被收起或销毁时
+/// 用户既看不到窗口，也无从知道内核没有起来。
+pub fn alert_failure(cx: &mut App) {
+    navigate(cx, DEFAULT_PATH);
+    show_or_open(cx);
 }
 
 /// 显示并前置主窗口。
