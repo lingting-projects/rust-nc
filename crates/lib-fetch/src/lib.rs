@@ -8,6 +8,7 @@
 mod client;
 #[cfg(not(target_arch = "wasm32"))]
 mod download;
+mod html;
 #[cfg(all(
     not(any(feature = "wreq", feature = "reqwest")),
     not(target_arch = "wasm32")
@@ -44,5 +45,6 @@ use wreq_backend as backend;
 pub use client::{FetchClient, UA};
 #[cfg(not(target_arch = "wasm32"))]
 pub use download::{DEFAULT_THREADS, DownloadOutcome, RemoteProbe};
+pub use html::{ensure_not_abnormal, has_html_feature, is_abnormal, is_html_type};
 pub use request::{FetchRequest, HEADER_UA};
 pub use response::FetchResponse;

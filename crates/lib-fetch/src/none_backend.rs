@@ -59,4 +59,8 @@ impl FetchStream {
     pub(crate) async fn next(&mut self) -> Option<Result<bytes::Bytes>> {
         None
     }
+
+    pub(crate) fn flush(&mut self) -> Option<Result<bytes::Bytes>> {
+        None
+    }
 }

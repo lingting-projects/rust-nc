@@ -217,5 +217,7 @@ async fn fetch(client: &FetchClient, url: &str) -> Result<String> {
     if !response.is_success() {
         bail!("远程返回异常! {}: {url}", response.status);
     }
+    // 需要网页认证的 WiFi 会用认证页顶替规则内容, 状态码仍是 200, 解析前必须拦下
+    response.ensure_content()?;
     Ok(response.string())
 }

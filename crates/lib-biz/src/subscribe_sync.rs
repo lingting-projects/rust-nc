@@ -208,6 +208,8 @@ async fn remote(subscribe: &SubscribeRefreshDTO) -> Result<Source> {
     if !response.is_success() {
         return Err(anyhow!("远程返回异常! {}", response.status));
     }
+    // 需要网页认证的 WiFi 会用认证页顶替订阅内容, 状态码仍是 200, 解析前必须拦下
+    response.ensure_content()?;
 
     let body = response.string();
     let info = response.subscription_userinfo().cloned();

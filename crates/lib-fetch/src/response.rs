@@ -27,6 +27,14 @@ impl FetchResponse {
         (200..300).contains(&self.status)
     }
 
+    /// 内容不是目标数据时按失败处理。
+    ///
+    /// 需要认证的 WiFi 会把任意请求重定向到认证页面并返回 200 的 `text/html`,
+    /// 这类响应状态码正常, 内容却不是请求的目标数据, 解析前必须拦截。
+    pub fn ensure_content(&self) -> anyhow::Result<()> {
+        crate::html::ensure_not_abnormal(self.mime_type().as_deref(), &self.body)
+    }
+
     /// 响应体转字符串, 非法 utf-8 时使用替换字符。
     pub fn string(&self) -> String {
         String::from_utf8_lossy(&self.body).into_owned()
