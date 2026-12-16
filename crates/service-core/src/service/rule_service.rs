@@ -95,7 +95,7 @@ impl RuleService {
         });
         // 地址变化后旧地址的 etag 不再有效, 需要清空
         let etag = match current.as_ref() {
-            Some(entity) if entity.url == dto.url => entity.etag.clone(),
+            Some(entity) if entity.url == dto.url && !dto.url.is_empty() => entity.etag.clone(),
             _ => String::new(),
         };
         repository::update(
@@ -103,8 +103,8 @@ impl RuleService {
             id,
             &dto.name,
             &dto.url,
-            &etag,
             &content,
+            &etag,
             dto.interval,
             millis,
         )
