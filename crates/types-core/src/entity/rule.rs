@@ -40,6 +40,8 @@ pub struct Rule {
     pub url: String,
     /// 订阅完整内容(url返回或者本地编辑的)
     pub content: String,
+    /// 最近一次获取远端内容时返回的 etag, 为空表示尚未获取或不支持
+    pub etag: String,
     /// 刷新间隔, 单位: 毫秒
     pub interval: i64,
     /// 更新时间: 毫秒级别时间戳

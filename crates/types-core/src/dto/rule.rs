@@ -22,6 +22,8 @@ pub struct RuleRefreshDTO {
     pub url: String,
     /// 远端规则时为空，避免把已保存的内容读回内存
     pub content: String,
+    /// 远端规则最近一次返回的 etag, 本地规则为空
+    pub etag: String,
 }
 
 impl RuleRefreshDTO {
@@ -32,6 +34,7 @@ impl RuleRefreshDTO {
             name: entity.name,
             url: entity.url,
             content: entity.content,
+            etag: entity.etag,
         }
     }
 }

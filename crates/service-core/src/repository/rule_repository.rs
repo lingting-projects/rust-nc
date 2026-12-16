@@ -11,12 +11,13 @@ const TABLE: &str = "tbl2_rule";
 /// 列表查询字段，远端规则不回传已保存的完整内容。
 const LIST_FIELDS: &str = "`id`,`name`,`url`,\
     CASE WHEN `url` LIKE 'http%' THEN '' ELSE `content` END AS `content`,\
-    `interval`,`update_time`,`create_time`,`refresh_time`,\
+    `etag`,`interval`,`update_time`,`create_time`,`refresh_time`,\
     `count`,`count_process`,`count_ip`,`count_other`";
 
 /// 刷新所需字段，远端规则不回传已保存的完整内容。
 const REFRESH_FIELDS: &str = "`id`,`name`,`url`,\
-    CASE WHEN `url` LIKE 'http%' THEN '' ELSE `content` END AS `content`";
+    CASE WHEN `url` LIKE 'http%' THEN '' ELSE `content` END AS `content`,\
+    `etag`";
 
 /// 查询全部规则, 按 id 倒序。
 pub(crate) async fn all(pool: &DbPool) -> Result<Vec<Rule>> {
@@ -84,16 +85,17 @@ pub(crate) async fn find_need_refresh(pool: &DbPool, millis: i64) -> Result<Vec<
 /// 新增规则。
 pub(crate) async fn insert(pool: &DbPool, entity: &Rule) -> Result<()> {
     let sql = format!(
-        "insert into {TABLE} (`id`,`name`,`url`,`content`,`interval`,\
+        "insert into {TABLE} (`id`,`name`,`url`,`content`,`etag`,`interval`,\
          `update_time`,`create_time`,`refresh_time`,\
          `count`,`count_process`,`count_ip`,`count_other`) \
-         values (?,?,?,?,?,?,?,?,?,?,?,?)"
+         values (?,?,?,?,?,?,?,?,?,?,?,?,?)"
     );
     sqlx::query(&sql)
         .bind(entity.id)
         .bind(&entity.name)
         .bind(&entity.url)
         .bind(&entity.content)
+        .bind(&entity.etag)
         .bind(entity.interval)
         .bind(entity.update_time)
         .bind(entity.create_time)
@@ -107,24 +109,26 @@ pub(crate) async fn insert(pool: &DbPool, entity: &Rule) -> Result<()> {
     Ok(())
 }
 
-/// 更新规则的名称、地址、内容、间隔与更新时间。
+/// 更新规则的名称、地址、内容、etag、间隔与更新时间。
 pub(crate) async fn update(
     pool: &DbPool,
     id: i64,
     name: &str,
     url: &str,
     content: &str,
+    etag: &str,
     interval: i64,
     update_time: i64,
 ) -> Result<()> {
     let sql = format!(
-        "update {TABLE} set `name` = ?, `url` = ?, `content` = ?, `interval` = ?, \
+        "update {TABLE} set `name` = ?, `url` = ?, `content` = ?, `etag` = ?, `interval` = ?, \
          `update_time` = ? where `id` = ?"
     );
     sqlx::query(&sql)
         .bind(name)
         .bind(url)
         .bind(content)
+        .bind(etag)
         .bind(interval)
         .bind(update_time)
         .bind(id)
@@ -133,23 +137,30 @@ pub(crate) async fn update(
     Ok(())
 }
 
-/// 仅更新刷新时间，用于内容未变更的场景。
-pub(crate) async fn update_refresh_time(pool: &DbPool, id: i64, millis: i64) -> Result<()> {
-    let sql = format!("update {TABLE} set `refresh_time` = ? where `id` = ?");
-    sqlx::query(&sql)
-        .bind(millis)
-        .bind(id)
-        .execute(pool)
-        .await?;
+/// 仅更新刷新时间，可同时更新 etag，用于内容未变更的场景。
+pub(crate) async fn update_refresh_time(
+    pool: &DbPool,
+    id: i64,
+    millis: i64,
+    etag: Option<&str>,
+) -> Result<()> {
+    let etag_sql = if etag.is_some() { ", `etag` = ?" } else { "" };
+    let sql = format!("update {TABLE} set `refresh_time` = ?{etag_sql} where `id` = ?");
+    let mut query = sqlx::query(&sql).bind(millis);
+    if let Some(etag) = etag {
+        query = query.bind(etag);
+    }
+    query.bind(id).execute(pool).await?;
     Ok(())
 }
 
-/// 写入刷新结果，`content` 为 `None` 表示本地规则、不覆盖内容。
+/// 写入刷新结果，`content` 与 `etag` 为 `None` 表示本地规则、不覆盖对应字段。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn update_refresh(
     pool: &DbPool,
     id: i64,
     content: Option<&str>,
+    etag: Option<&str>,
     refresh_time: i64,
     count: u64,
     count_process: u64,
@@ -161,14 +172,18 @@ pub(crate) async fn update_refresh(
     } else {
         ""
     };
+    let etag_sql = if etag.is_some() { "`etag` = ?, " } else { "" };
     let sql = format!(
-        "update {TABLE} set {content_sql}`refresh_time` = ?, `count` = ?, \
+        "update {TABLE} set {content_sql}{etag_sql}`refresh_time` = ?, `count` = ?, \
          `count_process` = ?, `count_ip` = ?, `count_other` = ? where `id` = ?"
     );
 
     let mut query = sqlx::query(&sql);
     if let Some(content) = content {
         query = query.bind(content);
+    }
+    if let Some(etag) = etag {
+        query = query.bind(etag);
     }
     query
         .bind(refresh_time)
@@ -195,6 +210,7 @@ fn from_row(row: &DbRow) -> Result<Rule> {
         name: mapping::string(row, "name")?,
         url: mapping::string(row, "url")?,
         content: mapping::string(row, "content")?,
+        etag: mapping::string(row, "etag")?,
         interval: mapping::millis(row, "interval")?,
         update_time: mapping::millis(row, "update_time")?,
         create_time: mapping::millis(row, "create_time")?,
@@ -212,5 +228,6 @@ fn from_refresh_row(row: &DbRow) -> Result<RuleRefreshDTO> {
         name: mapping::string(row, "name")?,
         url: mapping::string(row, "url")?,
         content: mapping::string(row, "content")?,
+        etag: mapping::string(row, "etag")?,
     })
 }

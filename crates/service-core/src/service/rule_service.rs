@@ -72,6 +72,7 @@ impl RuleService {
                 name: dto.name,
                 url: dto.url,
                 content: dto.content.unwrap_or_default(),
+                etag: String::new(),
                 interval: dto.interval,
                 update_time: millis,
                 create_time: millis,
@@ -92,11 +93,17 @@ impl RuleService {
                 .map(|entity| entity.content.clone())
                 .unwrap_or_default()
         });
+        // 地址变化后旧地址的 etag 不再有效, 需要清空
+        let etag = match current.as_ref() {
+            Some(entity) if entity.url == dto.url => entity.etag.clone(),
+            _ => String::new(),
+        };
         repository::update(
             self.pool(),
             id,
             &dto.name,
             &dto.url,
+            &etag,
             &content,
             dto.interval,
             millis,
@@ -105,17 +112,19 @@ impl RuleService {
         Ok(id)
     }
 
-    /// 仅更新刷新时间。
-    pub async fn touch_refresh(&self, id: i64, millis: i64) -> Result<()> {
-        repository::update_refresh_time(self.pool(), id, millis).await
+    /// 仅更新刷新时间，`etag` 为 `None` 时不修改已保存的 etag。
+    pub async fn touch_refresh(&self, id: i64, millis: i64, etag: Option<&str>) -> Result<()> {
+        repository::update_refresh_time(self.pool(), id, millis, etag).await
     }
 
-    /// 写入刷新结果与规则数量统计，`content` 为 `None` 表示本地规则、不覆盖已保存的内容。
+    /// 写入刷新结果与规则数量统计，`content` 为 `None` 表示本地规则、不覆盖已保存的内容，
+    /// `etag` 为 `None` 时不覆盖已保存的 etag。
     #[allow(clippy::too_many_arguments)]
     pub async fn save_refresh(
         &self,
         id: i64,
         content: Option<&str>,
+        etag: Option<&str>,
         refresh_time: i64,
         count: u64,
         count_process: u64,
@@ -126,6 +135,7 @@ impl RuleService {
             self.pool(),
             id,
             content,
+            etag,
             refresh_time,
             count,
             count_process,

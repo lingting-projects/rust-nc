@@ -3,7 +3,7 @@ use std::sync::{Arc, LazyLock};
 use anyhow::{Result, bail};
 use lib_core::{current_millis, url};
 use lib_db::DbContext;
-use lib_fetch::FetchClient;
+use lib_fetch::{FetchClient, FetchRequest};
 use log::{debug, error, info, warn};
 use service_core::service::rule_service::RuleService;
 use types_core::dto::rule::RuleRefreshDTO;
@@ -100,12 +100,21 @@ async fn sync(context: &Arc<DbContext>, id: i64) -> Result<()> {
         }
     };
 
-    // 远端内容未变更时只刷新刷新时间, 避免重复写入相同的统计
+    // 远端返回未变更时只刷新刷新时间, 避免重复写入相同的统计与 etag
+    if source.not_modified {
+        info!("[规则] [{}] 内容未变更, 仅更新刷新时间", rule.name);
+        service.touch_refresh(id, current_millis()?, None).await?;
+        return Ok(());
+    }
+
+    // 远端内容未变更时只刷新刷新时间并记录本次 etag, 避免重复写入相同的统计
     if let Some(body) = &source.body
         && *body == rule.content
     {
-        info!("[规则] [{}] 内容未变更, 仅更新刷新时间", rule.name);
-        service.touch_refresh(id, current_millis()?).await?;
+        info!("[规则] [{}] 内容未变更, 更新 etag 与刷新时间", rule.name);
+        service
+            .touch_refresh(id, current_millis()?, source.etag.as_deref())
+            .await?;
         return Ok(());
     }
 
@@ -134,6 +143,7 @@ async fn sync(context: &Arc<DbContext>, id: i64) -> Result<()> {
         .save_refresh(
             id,
             source.body.as_deref(),
+            source.etag.as_deref(),
             current_millis()?,
             files.total,
             files.process,
@@ -158,10 +168,22 @@ async fn push_configs(context: &Arc<DbContext>, id: i64, name: &str) -> Result<(
 
 /// 规则数据来源。
 struct Source {
-    /// 远端规则返回的完整内容, 本地规则为 `None`
+    /// 远端规则返回的完整内容, 本地规则与远端未变更时为 `None`
     body: Option<String>,
+    /// 本次远端返回的 etag, 本地规则与远端未变更时为 `None`
+    etag: Option<String>,
     /// 待统计的规则文本
     content: String,
+    /// 远端返回 304, 内容未变更
+    not_modified: bool,
+}
+
+/// 远端拉取结果。
+enum Remote {
+    /// 远端返回 304, 内容未变更
+    NotModified,
+    /// 远端返回新内容与本次 etag
+    Modified { body: String, etag: String },
 }
 
 /// 获取规则内容: 远端规则拉取远程内容, 本地规则使用已保存的内容。
@@ -170,54 +192,87 @@ async fn source(rule: &RuleRefreshDTO) -> Result<Source> {
         debug!("[规则] [{}] 本地规则, 统计已保存的内容", rule.name);
         return Ok(Source {
             body: None,
+            etag: None,
             content: rule.content.clone(),
+            not_modified: false,
         });
     }
 
-    let body = remote(rule).await?;
-    debug!(
-        "[规则] [{}] 获取到远程数据, 长度: {}",
-        rule.name,
-        body.len()
-    );
-    Ok(Source {
-        content: body.clone(),
-        body: Some(body),
-    })
+    match remote(rule).await? {
+        Remote::NotModified => {
+            debug!("[规则] [{}] 远端内容未变更", rule.name);
+            Ok(Source {
+                body: None,
+                etag: None,
+                content: String::new(),
+                not_modified: true,
+            })
+        }
+        Remote::Modified { body, etag } => {
+            debug!(
+                "[规则] [{}] 获取到远程数据, 长度: {}",
+                rule.name,
+                body.len()
+            );
+            Ok(Source {
+                content: body.clone(),
+                body: Some(body),
+                etag: Some(etag),
+                not_modified: false,
+            })
+        }
+    }
 }
 
 /// 拉取远端规则内容。
 ///
 /// 加速镜像优先, 镜像不可用时回到原始地址: 镜像故障或该地址不在镜像加速范围内,
 /// 都不应该让规则同步直接失败。
-async fn remote(rule: &RuleRefreshDTO) -> Result<String> {
+async fn remote(rule: &RuleRefreshDTO) -> Result<Remote> {
     let client = FetchClient::new();
     let mirror = url::fast(&rule.url);
     if mirror == rule.url {
         debug!("[规则] [{}] 拉取远程数据: {}", rule.name, rule.url);
-        return fetch(&client, &rule.url).await;
+        return fetch(&client, &rule.url, &rule.etag).await;
     }
 
     debug!("[规则] [{}] 拉取远程数据: {mirror}", rule.name);
-    match fetch(&client, &mirror).await {
-        Ok(body) => Ok(body),
+    match fetch(&client, &mirror, &rule.etag).await {
+        Ok(outcome) => Ok(outcome),
         Err(error) => {
             warn!(
                 "[规则] [{}] 镜像获取失败, 改用原始地址! {error:#}",
                 rule.name
             );
-            fetch(&client, &rule.url).await
+            fetch(&client, &rule.url, &rule.etag).await
         }
     }
 }
 
 /// 拉取一次远端内容, 非成功状态按失败处理。
-async fn fetch(client: &FetchClient, url: &str) -> Result<String> {
-    let response = client.fetch(url).await?;
+///
+/// 已保存 etag 时带上条件请求头, 远端返回 304 表示内容未变更;
+/// 请求禁用缓存, 避免中间缓存直接返回旧内容导致无法及时更新。
+async fn fetch(client: &FetchClient, url: &str, etag: &str) -> Result<Remote> {
+    let mut request = FetchRequest::new(url)
+        .with("cache-control", "no-cache, no-store")
+        .with("pragma", "no-cache");
+    if !etag.is_empty() {
+        request = request.with("if-none-match", etag);
+    }
+
+    let response = client.get(request).await?;
+    if response.status == 304 {
+        return Ok(Remote::NotModified);
+    }
     if !response.is_success() {
         bail!("远程返回异常! {}: {url}", response.status);
     }
     // 需要网页认证的 WiFi 会用认证页顶替规则内容, 状态码仍是 200, 解析前必须拦下
     response.ensure_content()?;
-    Ok(response.string())
+    let etag = response.header("etag").cloned().unwrap_or_default();
+    Ok(Remote::Modified {
+        body: response.string(),
+        etag,
+    })
 }
