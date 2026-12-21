@@ -7,9 +7,9 @@ use worker::console_debug;
 
 use crate::params::ConvertParams;
 
-/// 规则文件所在的 gist 前缀。
+/// 规则文件所在的访问前缀。
 const GIST_PREFIX: &str =
-    "https://gist.githubusercontent.com/lingting/93a4a9ff5d1134aab8ca286bec969436/raw/";
+    "https://raw.githubusercontent.com/lingting-projects/lingting-subconverter/master/generated/";
 
 /// 转换结果。
 pub struct Converted {
