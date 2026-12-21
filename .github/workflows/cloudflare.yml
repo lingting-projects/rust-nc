@@ -40,7 +40,7 @@ jobs:
       - name: 安装 Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22.17.0
+          node-version: 22.22.3
           cache: 'pnpm'
           cache-dependency-path: |
             crates/bin-cloudflare/pnpm-lock.yaml
