@@ -1,6 +1,7 @@
 {
   "name": "lingting-nc",
   "version": "26.6.251-rc",
+  "packageManager": "pnpm@11.24.0",
   "scripts": {
     "deploy": "wrangler deploy --env prod",
     "dev": "wrangler dev --env dev",

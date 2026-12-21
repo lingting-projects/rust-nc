@@ -25,14 +25,14 @@ done
 cd crates/bin-cloudflare
 
 # 不知道为什么 用户令牌一直提示无权限, 改成账号令牌
-export CLOUDFLARE_API_TOKEN="$CLOUDFLARE_ACCOUNT_TOKEN"
+export CLOUDFLARE_API_TOKEN="${CLOUDFLARE_ACCOUNT_TOKEN:-$CLOUDFLARE_API_TOKEN}"
 
 if [ $_publish = true ]; then
     # 替换配置
     sed -i "s/0.0.0/$VERSION/g" package.json
-    npm install
+    pnpm install --frozen-lockfile
     # 发布
-    npm run deploy
+    pnpm run deploy
     exit 0
 fi
 

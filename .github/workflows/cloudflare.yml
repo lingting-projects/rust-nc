@@ -25,27 +25,25 @@ jobs:
             target
           key: rust-${{ runner.os }}-1.88.0
           restore-keys: rust-${{ runner.os }}
+
       - name: 安装 Rust
         uses: dtolnay/rust-toolchain@master
         if: steps.cache-rust.outputs.cache-hit != 'true'
         with:
           toolchain: stable
 
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.24.0
+
       - name: 安装 Node
         uses: actions/setup-node@v4
         with:
           node-version: 22.17.0
-          cache: 'npm'
+          cache: 'pnpm'
           cache-dependency-path: |
-            crates/bin-cloudflare/package-lock.json
-      - name: 缓存 Node
-        uses: actions/cache@v4
-        with:
-          path: |
-            crates/bin-cloudflare/node_modules
-            crates/bin-cloudflare/build
-          key: node-cloudflare-${{ runner.os }}-22.17.0
-          restore-keys: node-cloudflare-${{ runner.os }}
+            crates/bin-cloudflare/pnpm-lock.yaml
 
       - name: 发布
         shell: bash
