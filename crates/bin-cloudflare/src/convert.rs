@@ -35,11 +35,13 @@ fn sing_box_rules() -> (Vec<Rule>, Vec<Rule>, Vec<Rule>) {
             rule(RuleType::Ip, "sing.direct.ip"),
         ],
         vec![
-            rule(RuleType::Other, "sing.proxy"),
+            rule(RuleType::Process, "sing.proxy.p"),
+            rule(RuleType::Other, "sing.proxy.np"),
             rule(RuleType::Ip, "sing.proxy.ip"),
         ],
         vec![
-            rule(RuleType::Process, "sing.reject"),
+            rule(RuleType::Process, "sing.reject.p"),
+            rule(RuleType::Other, "sing.reject.np"),
             rule(RuleType::Ip, "sing.reject.ip"),
         ],
     )
